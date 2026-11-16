@@ -1,2 +1,13 @@
 # ops-scripts
-Personal Linux Operations Scripts
+
+个人 Linux 运维脚本仓库，用于整理和管理日常运维中的巡检、自动化和维护脚本。
+
+## 脚本用途
+
+- ECS 系统巡检
+- Nginx 巡检
+- MySQL 巡检
+- Shell 自动化
+- 备份与维护脚本
+
+使用脚本前，请根据实际服务器环境检查并修改配置。
