@@ -1,0 +1,15 @@
+# 真实配置、凭据、运行结果不提交。
+config/mail.conf
+.env
+.env.*
+.msmtprc
+msmtprc
+*.key
+*.pem
+*.p12
+*.pfx
+id_rsa*
+id_ed25519*
+*.log
+*.eml
+tests/.run.*/

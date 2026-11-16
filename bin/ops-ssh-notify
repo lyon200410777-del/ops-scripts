@@ -1,0 +1,12 @@
+#!/bin/bash
+# 由 systemd 执行：ops-ssh-notify 用户 来源地址 事件时间
+set -uo pipefail
+[[ $# == 3 ]] || { printf '需要：用户、来源地址、事件时间\n' >&2; exit 2; }
+bin_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
+clean() { printf '%s' "$1" | tr -d '\000-\037\177'; }
+{
+    printf 'SSH 会话开启通知\n\n'
+    printf '服务器：%s\n' "$(hostname)"
+    printf '用户：%s\n来源地址：%s\n事件时间：%s\n' "$(clean "$1")" "$(clean "$2")" "$(clean "$3")"
+    printf '\n事件来源：sshd 的 PAM open_session。\n'
+} | "$bin_dir/ops-send-mail" 'SSH 会话开启通知'
