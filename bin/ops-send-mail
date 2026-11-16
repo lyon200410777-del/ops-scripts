@@ -1,0 +1,37 @@
+#!/bin/bash
+# 公共接口：ops-send-mail "主题" < 正文文件
+set -uo pipefail
+export LC_ALL=C.UTF-8
+if [[ $# != 1 || -z $1 || $1 == *$'\n'* || $1 == *$'\r'* ]]; then
+    printf '用法：ops-send-mail "单行主题" < 正文文件\n' >&2; exit 2
+fi
+subject=$1
+config=${OPS_MAIL_CONFIG:-/etc/ops-scripts/mail.conf}
+MAIL_TO='' MSMTP_ACCOUNT=default MSMTP_CONFIG=/etc/msmtprc
+[[ -r $config ]] || { printf '无法读取邮件配置：%s\n' "$config" >&2; exit 2; }
+# 配置是受信任的 Shell 文件，服务器上应由 root 拥有、权限 600。
+source "$config"
+if [[ ! $MAIL_TO =~ ^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$ || $MAIL_TO == you@example.com ]]; then
+    printf '请在邮件配置中填写有效的 MAIL_TO。\n' >&2; exit 2
+fi
+[[ -n $MSMTP_ACCOUNT && -r $MSMTP_CONFIG ]] || { printf 'msmtp 账户或配置路径无效。\n' >&2; exit 2; }
+for tool in msmtp timeout base64 date; do
+    command -v "$tool" >/dev/null || { printf '缺少命令：%s\n' "$tool" >&2; exit 2; }
+done
+# 先收齐正文；SMTP 超时只计算提交过程，避免巡检尚在采集时邮件就被终止。
+body=$(base64 -w76) || { printf '读取邮件正文失败。\n' >&2; exit 2; }
+{
+    printf 'To: %s\nSubject: ' "$MAIL_TO"
+    # 按字符分段编码，避免长中文主题超出邮件头限制或拆断 UTF-8 字符。
+    for ((i=0; i<${#subject}; i+=10)); do
+        ((i == 0)) || printf '\n '
+        printf '=?UTF-8?B?%s?=' "$(printf '%s' "${subject:i:10}" | base64 -w0)"
+    done
+    printf '\nDate: %s\nMIME-Version: 1.0\n' "$(date -R)"
+    printf 'Content-Type: text/plain; charset=UTF-8\nContent-Transfer-Encoding: base64\n\n'
+    printf '%s\n' "$body"
+} | timeout --kill-after=5s 30s msmtp --file="$MSMTP_CONFIG" \
+    --account="$MSMTP_ACCOUNT" --timeout=10 --set-from-header=on -- "$MAIL_TO"
+result=$?
+if ((result != 0)); then printf '邮件提交失败或超时，退出码：%s\n' "$result" >&2; fi
+exit "$result"

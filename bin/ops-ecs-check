@@ -1,0 +1,68 @@
+#!/bin/bash
+# Ubuntu 24.04 最小巡检：无参数发邮件；--no-mail 只打印报告。
+set -uo pipefail
+export LC_ALL=C.UTF-8
+
+# 修改这几个配置即可；邮件配置由 ops-send-mail 统一读取。
+DOMAIN=''                              # 例如 www.your-domain.com，不带 https://
+TLS_CONNECT='127.0.0.1:443'             # Nginx 实际监听地址
+ERROR_LOG='/var/log/nginx/error.log'
+PORTS=(80 443)
+
+if [[ $# -gt 1 || ( $# == 1 && $1 != --no-mail ) ]]; then
+    printf '用法：ops-ecs-check [--no-mail]\n' >&2; exit 2
+fi
+bin_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
+run() { timeout --kill-after=2s 10s "$@"; }
+report() {
+    printf 'ECS 巡检报告\n服务器：%s\n时间：%s\n' "$(hostname)" "$(date --iso-8601=seconds)"
+    printf '\n--- CPU（约 1 秒采样）---\n'
+    run vmstat 1 2 | awk 'NR==4 {printf "用户 %s%%，系统 %s%%，空闲 %s%%，IO 等待 %s%%，宿主机抢占 %s%%\n",$13,$14,$15,$16,$17} END {if(NR<4) exit 1}' || printf 'CPU 采集失败。\n'
+    printf '\n--- RAM / swap ---\n'
+    run free -h || printf '内存采集失败。\n'
+    printf '\n--- 系统盘容量 / inode ---\n'
+    run df -h / || printf '容量采集失败。\n'
+    run df -i / || printf 'inode 采集失败。\n'
+    printf '\n--- Nginx ---\n'
+    if run systemctl is-active --quiet nginx; then printf 'Nginx 正在运行。\n'
+    else printf '[注意] 未确认 Nginx 正在运行。\n'; fi
+    run nginx -t || printf '[注意] 配置检查失败，请结合上面的错误核对权限/配置。\n'
+    local port listeners
+    for port in "${PORTS[@]}"; do
+        if listeners=$(run ss -H -lntp "sport = :$port"); then
+            if [[ -n $listeners ]]; then printf 'TCP %s：\n%s\n' "$port" "$listeners"
+            else printf '[注意] TCP %s 没有监听。\n' "$port"; fi
+        else printf '[注意] TCP %s 查询失败。\n' "$port"; fi
+    done
+    printf '\n--- Nginx error 日志最后 20 行（可能是历史记录）---\n'
+    run tail -n 20 -- "$ERROR_LOG" || printf '日志读取失败，请核对路径和权限。\n'
+    printf '\n--- 网页 / TLS 证书 ---\n'
+    if [[ -z $DOMAIN ]]; then printf '[未检查] 请先填写脚本顶部 DOMAIN。\n'
+    else
+        curl --disable --noproxy '*' --silent --show-error --fail --location --max-redirs 3 \
+            --proto '=https' --proto-redir '=https' --connect-timeout 5 --max-time 10 \
+            --output /dev/null --write-out '网页 HTTP %{http_code}，耗时 %{time_total}s\n' \
+            --url "https://$DOMAIN/" || printf '[注意] 网页访问或 HTTPS 验证失败。\n'
+        local end expiry remaining
+        if end=$(run openssl s_client -connect "$TLS_CONNECT" -servername "$DOMAIN" -showcerts </dev/null 2>/dev/null |
+            openssl x509 -noout -enddate) && expiry=$(date -d "${end#notAfter=}" +%s); then
+            remaining=$((expiry - $(date +%s)))
+            printf '源站证书到期：%s\n' "${end#notAfter=}"
+            if ((remaining <= 0)); then printf '[注意] 证书已经到期。\n'
+            else
+                printf '剩余约 %s 天。\n' "$((remaining / 86400))"
+                ((remaining > 21*86400)) || printf '[注意] 证书剩余不足或等于 21 天。\n'
+            fi
+        else printf '[未检查] 无法获取或解析源站证书。\n'; fi
+    fi
+    printf '\n--- Certbot 自动续期 ---\n'
+    run systemctl show certbot.timer -p LoadState -p ActiveState -p UnitFileState \
+        -p LastTriggerUSec -p NextElapseUSecRealtime || printf '定时器查询失败。\n'
+    run systemctl show certbot.service -p LoadState -p Result -p ExecMainStatus \
+        -p ExecMainExitTimestamp || printf '最近执行结果查询失败。\n'
+    printf 'timer 的 active 表示活动状态，还需核对下次触发时间；service 的 success 也可能表示无需续期，需结合完成时间和证书剩余天数。\n'
+    [[ ! -f /var/run/reboot-required ]] || printf '\n[注意] 系统标记需要重启，请安排维护。\n'
+    return 0
+}
+if [[ ${1:-} == --no-mail ]]; then report 2>&1
+else report 2>&1 | "$bin_dir/ops-send-mail" 'ECS 巡检报告'; fi
