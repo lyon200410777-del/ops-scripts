@@ -1,3 +1,4 @@
 # 手动追加到 /etc/pam.d/sshd 的 session 部分末尾，仅添加一次。
 # 不要用本文件覆盖 /etc/pam.d/sshd；不要改成 required 或加入 expose_authtok。
-session optional pam_exec.so quiet type=open_session /usr/local/bin/ops-ssh-session-hook
+# seteuid 使用调用进程的有效 UID；本方案要求以 root 身份提交系统级任务。
+session optional pam_exec.so quiet seteuid type=open_session /usr/local/bin/ops-ssh-session-hook

@@ -64,10 +64,12 @@ sudo /usr/sbin/sshd -T | grep '^usepam '
 应看到 `usepam yes`。备份现有 `/etc/pam.d/sshd`，在其中的 session 部分末尾加入以下一行，且只加入一次：
 
 ```text
-session optional pam_exec.so quiet type=open_session /usr/local/bin/ops-ssh-session-hook
+session optional pam_exec.so quiet seteuid type=open_session /usr/local/bin/ops-ssh-session-hook
 ```
 
 仓库中的 `config/sshd-pam.example` 只是这一行的示例，不能覆盖整个 PAM 配置文件。
+
+`seteuid` 让钩子使用调用进程的有效 UID，默认行为则使用真实 UID。本方案要求调用时的有效 UID 为 root，才能提交系统级 `systemd-run` 任务；该选项本身不会把普通用户提升为 root。
 
 保留当前 SSH 会话，另开一个新连接验证登录与邮件，再关闭旧连接。回退时只移除新增的这一行。当前交付不会替你修改服务器配置。
 
