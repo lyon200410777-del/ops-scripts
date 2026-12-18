@@ -1,9 +1,13 @@
-# 真实配置、凭据、运行结果不提交。
+# 真实配置、凭据、锁文件与日志
+config/env.conf
 config/mail.conf
 .env
 .env.*
 .msmtprc
 msmtprc
+locks/
+logs/
+*.lock
 *.key
 *.pem
 *.p12
